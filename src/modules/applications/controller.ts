@@ -18,6 +18,7 @@ import StudentFeeStructure from '../StudentFeeStructure/model'
 import TuitionFee from '../tuition-payment/model'
 import PaidFee from '../paidfee/model'
 import AdvanceTokenPayment from "./model";
+import moment from "moment-timezone";
 
 // 🧾 Create Application
 const SibApiV3Sdk = require('sib-api-v3-sdk');
@@ -2117,15 +2118,11 @@ export const listApplications = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (req.query.startDate) {
-        const start = new Date(req.query.startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(req.query.startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (req.query.endDate) {
-        const end = new Date(req.query.endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(req.query.endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
       filter.createdAt = dateFilter;
     }
@@ -2458,15 +2455,11 @@ export const exportApplications = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (req.query.startDate) {
-        const start = new Date(req.query.startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(req.query.startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (req.query.endDate) {
-        const end = new Date(req.query.endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(req.query.endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
       filter.createdAt = dateFilter;
     }

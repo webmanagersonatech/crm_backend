@@ -853,12 +853,20 @@ export const getStudent = async (req: Request, res: Response) => {
 
     const settingsDoc = await Settings.findOne({
       instituteId: student.instituteId
-    }).select("courseYears");
+    }).select("courseYears courses");
+
+    // Course-wise total years (optional) -> falls back to the global courseYears
+    const matchedCourse: any = (settingsDoc?.courses || []).find(
+      (c: any) => c && typeof c === "object" && String(c.courseId ?? "").trim() === String(student.programId ?? "").trim()
+    );
+    const globalCourseYears = settingsDoc?.courseYears || 0;
+    const courseYears = matchedCourse?.totalYears || globalCourseYears;
 
     res.status(200).json({
       success: true,
       data: student,
-      courseYears: settingsDoc?.courseYears || 0  // Send separately
+      courseYears,        // effective total years for this student's program
+      globalCourseYears,  // institute-wide default
     });
   } catch (err) {
     console.error("Error getting student:", err);
@@ -1624,6 +1632,28 @@ export const updateStudentCleanupData = async (
       updates.year !== null &&
       String(updates.year).trim() !== "" &&
       Number(updates.year) !== currentYear;
+
+    // Year must not exceed the total years of the student's program
+    if (
+      updates.year !== undefined &&
+      updates.year !== null &&
+      String(updates.year).trim() !== ""
+    ) {
+      const settingsDoc = await Settings.findOne({
+        instituteId: currentStudent.instituteId,
+      }).select("courseYears courses");
+      const course: any = (settingsDoc?.courses || []).find(
+        (c: any) => c && typeof c === "object" && String(c.courseId ?? "").trim() === String(currentStudent.programId ?? "").trim()
+      );
+      const maxYears = course?.totalYears || settingsDoc?.courseYears || 0;
+      const newYear = Number(updates.year);
+      if (!Number.isInteger(newYear) || newYear < 1 || (maxYears && newYear > maxYears)) {
+        return res.status(400).json({
+          success: false,
+          message: `Year must be between 1 and ${maxYears || "the program's total years"} for this program`,
+        });
+      }
+    }
 
 
 
@@ -2451,3 +2481,83 @@ export const getStudentWithToken = async (req: StudentAuthRequest, res: Response
 };
 
 
+
+
+/**
+ * Bulk change program of all students of one program in an institute.
+ * Also updates programId on the students' applications.
+ * POST /student/bulk-program-change
+ * body: { instituteId?, fromProgramId, toProgramId, confirmText, dryRun? }
+ */
+export const bulkChangeStudentProgram = async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    const role = user?.role;
+
+    if (role !== "superadmin" && role !== "admin") {
+      return res.status(403).json({ success: false, message: "You are not allowed to change programs in bulk" });
+    }
+
+    const { fromProgramId, toProgramId, confirmText, dryRun } = req.body || {};
+    // Superadmin chooses the college; admin is locked to their own institute
+    const instituteId = role === "superadmin" ? req.body?.instituteId : user.instituteId;
+
+    if (!instituteId || instituteId === "all") {
+      return res.status(400).json({ success: false, message: "Please select a college" });
+    }
+    if (!fromProgramId || !toProgramId) {
+      return res.status(400).json({ success: false, message: "Please select both the current program and the new program" });
+    }
+    if (String(fromProgramId).trim() === String(toProgramId).trim()) {
+      return res.status(400).json({ success: false, message: "New program must be different from the current program" });
+    }
+
+    const settings = await Settings.findOne({ instituteId }).select("courses");
+    const courseIds = (settings?.courses || [])
+      .filter((c: any) => c && typeof c === "object")
+      .map((c: any) => String(c.courseId ?? "").trim());
+    if (!courseIds.includes(String(toProgramId).trim())) {
+      return res.status(400).json({ success: false, message: "New program does not exist in this college's settings" });
+    }
+
+    const studentFilter = { instituteId, programId: String(fromProgramId).trim() };
+    const students = await Student.find(studentFilter).select("applicationId");
+    const applicationIds = students.map((s: any) => s.applicationId).filter(Boolean);
+
+    if (dryRun) {
+      return res.status(200).json({
+        success: true,
+        data: { students: students.length, applications: applicationIds.length },
+      });
+    }
+
+    if (String(confirmText ?? "").trim().toLowerCase() !== "bulk promote") {
+      return res.status(400).json({ success: false, message: 'Type "bulk promote" to confirm' });
+    }
+    if (students.length === 0) {
+      return res.status(404).json({ success: false, message: "No students found in the selected program" });
+    }
+
+    const studentResult = await Student.updateMany(studentFilter, {
+      $set: { programId: String(toProgramId).trim() },
+    });
+
+    let applicationsUpdated = 0;
+    if (applicationIds.length > 0) {
+      const appResult = await Application.updateMany(
+        { instituteId, applicationId: { $in: applicationIds } },
+        { $set: { programId: String(toProgramId).trim() } }
+      );
+      applicationsUpdated = appResult.modifiedCount;
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `${studentResult.modifiedCount} student(s) and ${applicationsUpdated} application(s) moved to the new program`,
+      data: { students: studentResult.modifiedCount, applications: applicationsUpdated },
+    });
+  } catch (err) {
+    console.error("Error in bulk program change:", err);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};

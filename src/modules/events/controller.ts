@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import csv from "csv-parse";
 import XLSX from "xlsx";
+import moment from "moment-timezone";
 import Event from "./model";
 import { AuthRequest } from "../../middlewares/auth";
 import User from "../auth/auth.model";
@@ -38,7 +39,7 @@ export const createEvent = async (req: AuthRequest, res: Response) => {
       email,
       location,
       eventName,
-      enrolledDate: enrolledDate ? new Date(enrolledDate) : undefined,
+      enrolledDate: enrolledDate ? moment.tz(enrolledDate, "Asia/Kolkata").format("YYYY-MM-DD") : undefined,
       instituteId: instId,
       createdBy,
     });
@@ -331,10 +332,14 @@ export const listEvents = async (req: AuthRequest, res: Response) => {
     if (mobile) filter.mobile = { $regex: mobile, $options: "i" };
     if (eventName) filter.eventName = { $regex: eventName, $options: "i" };
     if (startDate || endDate) {
-      filter.enrolledDate = {
-        ...(startDate ? { $gte: startDate } : {}),
-        ...(endDate ? { $lte: endDate } : {}),
-      };
+      const dateFilter: any = {};
+      if (startDate) {
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").format("YYYY-MM-DD");
+      }
+      if (endDate) {
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").format("YYYY-MM-DD");
+      }
+      filter.enrolledDate = dateFilter;
     }
 
     const result = await Event.paginate(filter, {

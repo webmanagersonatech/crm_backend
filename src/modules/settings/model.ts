@@ -6,6 +6,7 @@ export interface ISettings extends Document {
   courses?: {
     name: string;
     courseId?: string; // ✅ optional
+    totalYears?: number; // optional course-wise total years (falls back to courseYears)
   }[];
   paymentMethod: 'razorpay' | 'instamojo';
   paymentCredentials: {
@@ -38,6 +39,7 @@ const SettingsSchema = new Schema<ISettings>(
         _id: false, // ✅ disable auto _id
         name: { type: String, required: true },
         courseId: { type: String }, // optional
+        totalYears: { type: Number, min: 1, max: 6 }, // optional, course-wise
       }
     ],
     paymentMethod: {

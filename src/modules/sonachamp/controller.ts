@@ -7,6 +7,7 @@ import { sonaChampsSchema, attendanceSchema } from "./sonacamp.sanitize";
 import { AuthRequest } from "../auth";
 import Permission from "../permissions/model";
 import axios from "axios";
+import moment from "moment-timezone";
 
 /* =========================
    SMS HELPER
@@ -122,14 +123,10 @@ const buildFilter = (query: any): any => {
   if (startDate || endDate) {
     const dateFilter: any = {};
     if (startDate) {
-      const start = new Date(startDate as string);
-      start.setHours(0, 0, 0, 0);
-      dateFilter.$gte = start;
+      dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
     }
     if (endDate) {
-      const end = new Date(endDate as string);
-      end.setHours(23, 59, 59, 999);
-      dateFilter.$lte = end;
+      dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
     }
     filter.createdAt = dateFilter;
   }

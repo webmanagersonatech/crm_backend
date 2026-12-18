@@ -1497,6 +1497,17 @@ export const manualTuitionPayment = async (
       });
     }
 
+    if (
+      user.role !== "superadmin" &&
+      (user as any).instituteId &&
+      student.instituteId !== (user as any).instituteId
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot record a payment for another institute's student",
+      });
+    }
+
     if (student.status !== "active") {
       return res.status(400).json({
         success: false,

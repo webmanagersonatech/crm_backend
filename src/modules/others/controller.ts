@@ -4,6 +4,7 @@ import Other from './model';
 import lead from '../lead/model'
 import { AuthRequest } from '../../middlewares/auth';
 import XLSX from 'xlsx';
+import moment from 'moment-timezone';
 import User from '../auth/auth.model';
 import Settings from '../settings/model';
 
@@ -47,7 +48,7 @@ export const createOther = async (req: AuthRequest, res: Response) => {
     const other = await Other.create({
       name,
       phone,
-      date: date ? new Date(date) : undefined,
+      date: date ? moment.tz(date, "Asia/Kolkata").format("YYYY-MM-DD") : undefined,
       dataSource,
       instituteId: instId,
       description,
@@ -632,8 +633,12 @@ export const exportOthers = async (req: AuthRequest, res: Response) => {
 
     if (startDate || endDate) {
       const dateFilter: any = {};
-      if (startDate) dateFilter.$gte = startDate;
-      if (endDate) dateFilter.$lte = endDate;
+      if (startDate) {
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").format("YYYY-MM-DD");
+      }
+      if (endDate) {
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").format("YYYY-MM-DD");
+      }
       filter.date = dateFilter;
     }
 
@@ -695,8 +700,12 @@ export const listOthers = async (req: AuthRequest, res: Response) => {
 
     if (startDate || endDate) {
       const dateFilter: any = {};
-      if (startDate) dateFilter.$gte = startDate;
-      if (endDate) dateFilter.$lte = endDate;
+      if (startDate) {
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").format("YYYY-MM-DD");
+      }
+      if (endDate) {
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").format("YYYY-MM-DD");
+      }
       filter.date = dateFilter;
     }
 

@@ -17,6 +17,7 @@ export const settingsSchema = Joi.object({
         Joi.object({
           name: Joi.string().required(),
           courseId: Joi.string().allow('').optional(),
+          totalYears: Joi.number().integer().min(1).max(6).allow(null).optional(),
         })
       )
     )

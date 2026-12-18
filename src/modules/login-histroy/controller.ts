@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import LoginHistory from './model'; // adjust path to your model
 import { AuthRequest } from '../../middlewares/auth'; // adjust path
 import { createLoginHistorySchema } from './login.sanitize';
+import moment from "moment-timezone";
 
 export const createLoginHistory = async (req: AuthRequest, res: Response) => {
   try {
@@ -67,14 +68,10 @@ export const listLoginHistories = async (req: AuthRequest, res: Response) => {
     if (startDate || endDate) {
       filter.createdAt = {};
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        filter.createdAt.$gte = start;
+        filter.createdAt.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        filter.createdAt.$lte = end;
+        filter.createdAt.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
     }
 

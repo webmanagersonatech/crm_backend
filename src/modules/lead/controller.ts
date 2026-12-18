@@ -11,6 +11,7 @@ import Student from '../students/model';
 import Other from '../others/model'
 import Permission from '../permissions/model';
 import axios from 'axios';
+import moment from "moment-timezone";
 
 const upload = multer({
   dest: "uploads/",
@@ -1056,15 +1057,11 @@ export const listLeads = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0); // 00:00:00
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999); // 23:59:59
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
 
       filter.createdAt = dateFilter;
@@ -1099,15 +1096,11 @@ export const listLeads = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
 
       statusMatch.createdAt = dateFilter;
@@ -1285,15 +1278,11 @@ export const listOnlyFollowups = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
 
       pipeline.push({
@@ -1492,15 +1481,11 @@ export const exportFollowups = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
 
       pipeline.push({
@@ -1763,15 +1748,11 @@ export const exportLeads = async (req: AuthRequest, res: Response) => {
       const dateFilter: any = {};
 
       if (startDate) {
-        const start = new Date(startDate as string);
-        start.setHours(0, 0, 0, 0);
-        dateFilter.$gte = start;
+        dateFilter.$gte = moment(startDate as string).tz("Asia/Kolkata").startOf("day").toDate();
       }
 
       if (endDate) {
-        const end = new Date(endDate as string);
-        end.setHours(23, 59, 59, 999);
-        dateFilter.$lte = end;
+        dateFilter.$lte = moment(endDate as string).tz("Asia/Kolkata").endOf("day").toDate();
       }
 
       filter.createdAt = dateFilter;

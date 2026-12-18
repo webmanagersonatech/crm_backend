@@ -9,6 +9,7 @@ import CryptoJS from "crypto-js";
 import bcrypt from "bcryptjs";
 import Permission from '../permissions/model';
 import crypto from "crypto";
+import moment from "moment-timezone";
 
 dotenv.config();
 const SECRET_KEY = "sonacassecretkey@2025";
@@ -288,10 +289,8 @@ export const login = async (req: Request, res: Response) => {
     // ---------------- Create/Update Login History ----------------
     if (user.role !== "superadmin") {
       // Get start and end of today
-      const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date();
-      endOfDay.setHours(23, 59, 59, 999);
+      const startOfDay = moment().tz("Asia/Kolkata").startOf("day").toDate();
+      const endOfDay = moment().tz("Asia/Kolkata").endOf("day").toDate();
 
       // Find today's history
       const todayHistory = await LoginHistory.findOne({

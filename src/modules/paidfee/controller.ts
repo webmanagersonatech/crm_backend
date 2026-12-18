@@ -426,7 +426,7 @@ export const getPaidFeesByStudent = async (
 
     let concessionPaymentOptionId: string | null = null;
     let concessionPaymentMode: PaymentMode | null = null;
-    let allowedInstallmentCount = 2; // default for installment mode
+    let allowedInstallmentCount = 3; // default for installment mode
 
     if (feeConcession?.paymentOptionId) {
       concessionPaymentOptionId = feeConcession.paymentOptionId;
@@ -436,7 +436,7 @@ export const getPaidFeesByStudent = async (
         concessionPaymentMode = "installment";
         const match = pid.match(/INSTALLMENT-(\d+)$/);
         allowedInstallmentCount =
-          match && Number(match[1]) > 0 ? Number(match[1]) : 2;
+          match && Number(match[1]) > 0 ? Number(match[1]) : 3;
       } else if (pid.includes("FULL")) {
         concessionPaymentMode = "full_payment";
         allowedInstallmentCount = 1;
@@ -490,7 +490,7 @@ export const getPaidFeesByStudent = async (
 
       if (chosen?.type === "installment") {
         const limit =
-          allowedInstallmentCount > 0 ? allowedInstallmentCount : 2;
+          allowedInstallmentCount > 0 ? allowedInstallmentCount : 3;
         if (limit < rawInstallments.length) {
           filtered = rawInstallments.slice(0, limit);
         }
@@ -619,7 +619,7 @@ export const getPaidFeesByStudent = async (
         let filtered = rawInstallments;
         if (opt.type === "installment") {
           const limit =
-            allowedInstallmentCount > 0 ? allowedInstallmentCount : 2;
+            allowedInstallmentCount > 0 ? allowedInstallmentCount : 3;
           if (limit < rawInstallments.length) {
             filtered = rawInstallments.slice(0, limit);
           }
