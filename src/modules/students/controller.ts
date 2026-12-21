@@ -65,6 +65,14 @@ const resolveAdvanceTokenFee = (programId: string | undefined): number => {
   return DEFAULT_ADVANCE_TOKEN_FEE;
 };
 
+// Study year filter (1st, 2nd ...). Students without a year are 1st year.
+const studyYearFilter = (year: unknown) => {
+  const years: (string | null)[] = ([] as unknown[]).concat(year).map(String);
+  // null also matches documents that have no year field
+  if (years.includes("1")) years.push("", null);
+  return { $in: years };
+};
+
 // Generate random password
 const generatePassword = (length = 8) => {
   return Math.random().toString(36).slice(-length);
@@ -1203,6 +1211,7 @@ export const listStudents = async (req: AuthRequest, res: Response) => {
     const feedbackRating = (req.query.feedbackRating as string) || "all";
     const familyOccupation = (req.query.familyOccupation as string) || "all";
     const academicYear = (req.query.academicYear as string) || "all";
+    const year = req.query.year;
     const community = req.query.community || "all";
 
     // Location filters
@@ -1272,6 +1281,7 @@ export const listStudents = async (req: AuthRequest, res: Response) => {
     if (feedbackRating !== "all") query.feedbackRating = feedbackRating;
     if (familyOccupation !== "all") query.familyOccupation = familyOccupation;
     if (academicYear !== "all") query.academicYear = academicYear;
+    if (year) query.year = studyYearFilter(year);
 
     if (community && community !== "all") {
       if (Array.isArray(community)) {
@@ -1369,6 +1379,7 @@ export const exportStudents = async (req: AuthRequest, res: Response) => {
     const feedbackRating = (req.query.feedbackRating as string) || "all";
     const familyOccupation = (req.query.familyOccupation as string) || "all";
     const academicYear = (req.query.academicYear as string) || "all";
+    const year = req.query.year;
 
     // Location filters
     const country = (req.query.country as string) || "all";
@@ -1419,6 +1430,7 @@ export const exportStudents = async (req: AuthRequest, res: Response) => {
     if (feedbackRating !== "all") query.feedbackRating = feedbackRating;
     if (familyOccupation !== "all") query.familyOccupation = familyOccupation;
     if (academicYear !== "all") query.academicYear = academicYear;
+    if (year) query.year = studyYearFilter(year);
 
     if (community && community !== "all") {
       if (Array.isArray(community)) {
