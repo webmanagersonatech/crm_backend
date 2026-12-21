@@ -27,6 +27,7 @@ import {
     getStudentWithToken,
     getAdvanceReceiptData,
     bulkChangeStudentProgram,
+    bulkPromoteStudentYear,
 } from "./controller";
 
 const router = express.Router();
@@ -48,6 +49,7 @@ router.put(
     adminChangeStudentPassword
 );
 router.post("/bulk-program-change", protect, bulkChangeStudentProgram);
+router.post("/bulk-year-promote", protect, bulkPromoteStudentYear);
 router.get("/payment-data", studentProtect, getpaymentrelateddata);
 router.get("/receipt-data", studentProtect, getReceiptData);
 router.get(

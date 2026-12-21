@@ -20,6 +20,10 @@ import Otp from "../otp/model";
 import FeeConfiguration from "../fee-configuartion/model"
 import FeeConcession from "../fees-concession/model"
 import AdvanceToken from "../advance-tokenamount/model"
+import StudentFeeStructure from "../StudentFeeStructure/model"
+
+// Bulk program change is allowed for this institute only
+const BULK_PROGRAM_CHANGE_INSTITUTE_ID = "ijduyd8839";
 
 
 const SibApiV3Sdk = require("sib-api-v3-sdk");
@@ -2505,6 +2509,9 @@ export const bulkChangeStudentProgram = async (req: AuthRequest, res: Response) 
     if (!instituteId || instituteId === "all") {
       return res.status(400).json({ success: false, message: "Please select a college" });
     }
+    if (instituteId !== BULK_PROGRAM_CHANGE_INSTITUTE_ID) {
+      return res.status(403).json({ success: false, message: "Bulk program change is not enabled for this college" });
+    }
     if (!fromProgramId || !toProgramId) {
       return res.status(400).json({ success: false, message: "Please select both the current program and the new program" });
     }
@@ -2558,6 +2565,173 @@ export const bulkChangeStudentProgram = async (req: AuthRequest, res: Response) 
     });
   } catch (err) {
     console.error("Error in bulk program change:", err);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+
+/* ============================================================
+ * BULK YEAR PROMOTE
+ * POST /student/bulk-year-promote
+ * body: { instituteId?, programId?, fromYear, confirmText, dryRun? }
+ * Moves active students of fromYear -> fromYear + 1.
+ * Students with any pending fee (current or earlier year) are SKIPPED.
+ * ============================================================ */
+const FEE_EPSILON = 0.5;
+
+const pendingBalanceOfStructure = (rec: any): number => {
+  const installments: any[] = rec?.paymentOption?.installments || [];
+  let pending = 0;
+  for (const inst of installments) {
+    const payable = Number(inst.payableAmount ?? inst.amount ?? 0);
+    const settled = Number(inst.paidAmount || 0) + Number(inst.appliedNow || 0);
+    const due = payable - settled;
+    if (inst.status === "paid" && due <= FEE_EPSILON) continue;
+    if (due > FEE_EPSILON) pending += due;
+  }
+  return Math.round(pending * 100) / 100;
+};
+
+export const bulkPromoteStudentYear = async (req: AuthRequest, res: Response) => {
+  try {
+    const user = req.user;
+    const role = user?.role;
+
+    if (role !== "superadmin" && role !== "admin") {
+      return res.status(403).json({ success: false, message: "You are not allowed to promote students in bulk" });
+    }
+
+    const { programId, confirmText, dryRun } = req.body || {};
+    const instituteId = role === "superadmin" ? req.body?.instituteId : user.instituteId;
+    const fromYear = Number(req.body?.fromYear);
+
+    if (!instituteId || instituteId === "all") {
+      return res.status(400).json({ success: false, message: "Please select a college" });
+    }
+    if (!Number.isInteger(fromYear) || fromYear < 1 || fromYear > 5) {
+      return res.status(400).json({ success: false, message: "Please select a valid year to promote from" });
+    }
+    const toYear = fromYear + 1;
+
+    const settings = await Settings.findOne({ instituteId }).select("courseYears courses");
+    const globalYears = settings?.courseYears || 0;
+    const totalYearsOf = (pid?: string): number => {
+      const course: any = (settings?.courses || []).find(
+        (c: any) => c && typeof c === "object" && String(c.courseId ?? "").trim() === String(pid ?? "").trim()
+      );
+      return course?.totalYears || globalYears;
+    };
+
+    const filter: Record<string, any> = { instituteId, status: "active" };
+    if (programId && programId !== "all") filter.programId = String(programId).trim();
+    filter.year = fromYear === 1
+      ? { $in: ["1", "", null] }
+      : String(fromYear);
+    // students without a year are treated as year 1
+    if (fromYear === 1) {
+      delete filter.year;
+      filter.$or = [{ year: "1" }, { year: "" }, { year: null }, { year: { $exists: false } }];
+    }
+
+    const students: any[] = await Student.find(filter).select(
+      "firstname lastname studentId programId year"
+    );
+
+    // All fee structures of these students up to the current year (one query)
+    const structures: any[] = await StudentFeeStructure.find({
+      studentId: { $in: students.map((s) => s._id) },
+      year: { $lte: fromYear },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const byStudent = new Map<string, Map<number, any>>();
+    for (const rec of structures) {
+      const sid = String(rec.studentId);
+      if (!byStudent.has(sid)) byStudent.set(sid, new Map());
+      const yearMap = byStudent.get(sid)!;
+      // newest record per year wins (sorted by createdAt desc)
+      if (!yearMap.has(Number(rec.year))) yearMap.set(Number(rec.year), rec);
+    }
+
+    const eligibleIds: any[] = [];
+    const skipped: { _id: string; name: string; studentId: string; reason: string; pendingAmount?: number }[] = [];
+
+    for (const st of students) {
+      const name = `${st.firstname ?? ""} ${st.lastname ?? ""}`.trim();
+      const base = { _id: String(st._id), name, studentId: st.studentId };
+
+      const maxYears = totalYearsOf(st.programId);
+      if (maxYears && toYear > maxYears) {
+        skipped.push({ ...base, reason: `Already in final year (${maxYears}-year program)` });
+        continue;
+      }
+
+      const yearMap = byStudent.get(String(st._id));
+      const currentRec = yearMap?.get(fromYear);
+      if (!currentRec) {
+        skipped.push({ ...base, reason: `No fee record for year ${fromYear}` });
+        continue;
+      }
+
+      let pendingAmount = 0;
+      const pendingYears: number[] = [];
+      yearMap!.forEach((rec, y) => {
+        const p = pendingBalanceOfStructure(rec);
+        if (p > 0) {
+          pendingAmount += p;
+          pendingYears.push(y);
+        }
+      });
+
+      if (pendingYears.length > 0) {
+        skipped.push({
+          ...base,
+          reason: `Pending fee in year ${pendingYears.sort((a, b) => a - b).join(", ")}`,
+          pendingAmount: Math.round(pendingAmount * 100) / 100,
+        });
+        continue;
+      }
+
+      eligibleIds.push(st._id);
+    }
+
+    const summary = {
+      fromYear,
+      toYear,
+      total: students.length,
+      eligible: eligibleIds.length,
+      skippedCount: skipped.length,
+      skipped,
+    };
+
+    if (dryRun) {
+      return res.status(200).json({ success: true, data: summary });
+    }
+
+    if (String(confirmText ?? "").trim().toLowerCase() !== "bulk promote") {
+      return res.status(400).json({ success: false, message: 'Type "bulk promote" to confirm' });
+    }
+    if (eligibleIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No students can be promoted (all are skipped)",
+        data: summary,
+      });
+    }
+
+    const result = await Student.updateMany(
+      { _id: { $in: eligibleIds } },
+      { $set: { year: String(toYear) } }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: `${result.modifiedCount} student(s) promoted to year ${toYear}, ${skipped.length} skipped`,
+      data: { ...summary, promoted: result.modifiedCount },
+    });
+  } catch (err) {
+    console.error("Error in bulk year promote:", err);
     return res.status(500).json({ success: false, message: "Internal server error" });
   }
 };
