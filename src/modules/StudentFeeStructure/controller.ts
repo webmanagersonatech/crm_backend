@@ -71,6 +71,7 @@ export const upsertStudentFeeStructure = async (
       givenAmount,
       givenEntries,
       offer,
+      editReason,
     } = req.body ?? {};
 
     /* ---------- 1. Validate required ---------- */
@@ -171,6 +172,8 @@ export const upsertStudentFeeStructure = async (
       givenAmount: Number(givenAmount || 0),
       givenEntries: normalizedGivenEntries,
       offer: Boolean(offer),
+      // sent only when an amount was edited, so an old reason is not wiped
+      ...(editReason ? { editReason } : {}),
       feeStructureVersion: `${academicYear ?? (student as any).academicYear ?? ""
         }-V1`,
     };

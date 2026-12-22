@@ -77,6 +77,7 @@ export interface IStudentFeeStructure extends Document {
   givenEntries?: IGivenAmountEntry[];
   offer?: boolean;
   feeStructureVersion?: string;
+  editReason?: string;
 
   createdAt: Date;
   updatedAt: Date;
@@ -201,6 +202,9 @@ const StudentFeeStructureSchema = new Schema<IStudentFeeStructure>(
     offer: { type: Boolean, default: false },
 
     feeStructureVersion: { type: String },
+
+    // Reason for editing the amount
+    editReason: { type: String, trim: true },
   },
   { timestamps: true }
 );

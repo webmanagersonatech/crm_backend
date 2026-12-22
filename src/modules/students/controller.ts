@@ -2459,6 +2459,7 @@ export const getStudentWithToken = async (req: StudentAuthRequest, res: Response
     const SPECIAL_INSTITUTE_IDS = [
       "INS-3-ZXYXKM",
       "INS-ESTKLHCB",
+      "INS-DHJMFQ6G",
     ];
     const showHostelFeePayment = student.hostelWilling === true;
 
