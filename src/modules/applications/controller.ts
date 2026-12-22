@@ -33,77 +33,6 @@ const mapSiblingStatus = (value: string) => {
   return value.toLowerCase() === "yes" ? "studying" : "none";
 };
 
-const buildSearchTextFromSections = (
-  personalDetails: any[],
-  educationDetails: any[],
-  options?: {
-    excludeFields?: string[];
-    maxFieldLength?: number;
-  }
-): string => {
-  const tokens: string[] = [];
-
-  const defaultExcludeFields = [
-    'signature', 'father sign', 'mother sign', 'student signature',
-    'student image', 'profile image', 'profile picture', 'photo',
-    'image', 'picture', 'upload', 'document', 'attachment'
-  ];
-
-  const excludeFields = options?.excludeFields || defaultExcludeFields;
-  const maxFieldLength = options?.maxFieldLength || 500;
-
-  const shouldExcludeField = (key: string): boolean => {
-    const lowerKey = key.toLowerCase();
-    return excludeFields.some(exclude => lowerKey.includes(exclude.toLowerCase()));
-  };
-
-  const isBase64Image = (value: any): boolean => {
-    if (typeof value !== 'string') return false;
-
-    // Data URL check
-    if (value.startsWith('data:image/')) return true;
-
-    // Base64 pattern check for image-like data
-    if (value.length > maxFieldLength &&
-      /^[A-Za-z0-9+/=]+$/.test(value.substring(0, 100))) {
-      return true;
-    }
-
-    return false;
-  };
-
-  const addField = (label: string, value: any) => {
-    if (value === null || value === undefined) return;
-
-    if (Array.isArray(value)) {
-      tokens.push(`${label}:${value.map(v => String(v).toLowerCase().trim()).join(",")}`);
-    } else if (value !== "") {
-      if (isBase64Image(value)) return;
-      if (typeof value === 'string' && value.length > maxFieldLength) return;
-
-      tokens.push(`${label}:${String(value).toLowerCase().trim()}`);
-    } else {
-      tokens.push(`${label}:`);
-    }
-  };
-
-  const processSections = (sections: any[]) => {
-    sections.forEach((section) => {
-      Object.entries(section.fields || {}).forEach(([key, value]) => {
-        if (shouldExcludeField(key)) return;
-
-        const label = key.replace(/\s+/g, "").toLowerCase();
-        addField(label, value);
-      });
-    });
-  };
-
-  processSections(personalDetails);
-  processSections(educationDetails);
-
-  return tokens.join(" ");
-};
-
 const cleanText = (text: string) => {
   return text.replace(/[^a-zA-Z ]/g, "");
 };
@@ -161,6 +90,103 @@ const generateUniqueUsername = async (
   }
 
   return username;
+};
+
+/* ============================================================
+ * FIELD SEARCH - reads personalDetails / educationDetails directly
+ * q = JSON [{ field, label, type, value }]
+ * ============================================================ */
+const DETAIL_SECTIONS = ["personalDetails", "educationDetails"];
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** One field (by name) matching a pattern, in either details array. */
+const matchDetailField = (name: string, pattern: string, num?: number) =>
+  DETAIL_SECTIONS.flatMap((section): any[] => {
+    // a name with "." cannot be used as a query path
+    if (name.includes(".") || name.startsWith("$")) {
+      return [{
+        $expr: {
+          $anyElementTrue: [{
+            $map: {
+              input: { $ifNull: [`$${section}`, []] },
+              as: "s",
+              in: {
+                $anyElementTrue: [{
+                  $map: {
+                    input: { $objectToArray: { $ifNull: ["$$s.fields", {}] } },
+                    as: "f",
+                    in: {
+                      $and: [
+                        { $eq: ["$$f.k", { $literal: name }] },
+                        {
+                          $regexMatch: {
+                            input: { $convert: { input: "$$f.v", to: "string", onError: "", onNull: "" } },
+                            regex: pattern,
+                            options: "i",
+                          },
+                        },
+                      ],
+                    },
+                  },
+                }],
+              },
+            },
+          }],
+        },
+      }];
+    }
+
+    const path = `${section}.fields.${name}`;
+    const conditions: any[] = [{ [path]: { $regex: pattern, $options: "i" } }];
+    // values saved as numbers are not matched by a regex
+    if (num !== undefined) conditions.push({ [path]: num });
+    return conditions;
+  });
+
+const buildDetailsFilter = (q: unknown) => {
+  let rows: any[] = [];
+  try {
+    const parsed = JSON.parse(String(q ?? ""));
+    if (Array.isArray(parsed)) rows = parsed;
+  } catch {
+    return {};
+  }
+
+  // same field twice = either value; different fields = all must match
+  const grouped: Record<string, any[]> = {};
+
+  rows.forEach((row) => {
+    const field = String(row?.field ?? "").trim();
+    const value = String(row?.value ?? "").trim();
+    if (!field || !value) return;
+
+    const exact = row.type === "select" || row.type === "radio";
+    const values =
+      row.type === "checkbox" ? value.split(",").filter(Boolean) : [value];
+    const names = Array.from(
+      new Set([field, String(row.label ?? "").trim()].filter(Boolean))
+    );
+
+    values.forEach((v) => {
+      const safe = escapeRegex(v.trim());
+      const pattern =
+        row.type === "checkbox"
+          ? `(^|,)\\s*${safe}\\s*(,|$)`
+          : exact
+          ? `^\\s*${safe}\\s*$`
+          : safe;
+      const num = Number.isFinite(Number(v)) ? Number(v) : undefined;
+
+      grouped[field] = grouped[field] || [];
+      names.forEach((name) =>
+        grouped[field].push(...matchDetailField(name, pattern, num))
+      );
+    });
+  });
+
+  const groups = Object.values(grouped);
+  return groups.length ? { $and: groups.map(($or) => ({ $or })) } : {};
 };
 
 const ALLOWED_FILTER_TYPES = ["select", "radio", "checkbox", "text", "number", "date", "email"];
@@ -691,11 +717,6 @@ export const createApplication = async (req: AuthRequest, res: Response) => {
       if (overallCutoff !== null) break;
     }
 
-    // 🔍 BUILD SEARCH TEXT (AUTO)
-    const searchText: any = buildSearchTextFromSections(
-      personalDetails,
-      educationDetails
-    );
 
     const personalSection = personalDetails.find(
       (s: any) => s.sectionName === "Personal Details"
@@ -834,7 +855,6 @@ export const createApplication = async (req: AuthRequest, res: Response) => {
       studentId: student.studentId,
       paymentStatus: "Unpaid",
       status: "Pending",
-      searchText,
       overallCutoff
     });
 
@@ -1244,10 +1264,6 @@ export const createApplicationByStudent = async (
 
     let application;
 
-    const searchText = buildSearchTextFromSections(
-      personalDetails,
-      educationDetails
-    );
 
     const formConfig = await formmanager.findOne({ instituteId });
 
@@ -1308,7 +1324,6 @@ export const createApplicationByStudent = async (
           applicantName,
           country,
           state,
-          searchText,
           city,
           studentId: student.studentId,
           paymentStatus: "Unpaid",
@@ -1360,7 +1375,6 @@ export const createApplicationByStudent = async (
         applicationSource,
         country,
         state,
-        searchText,
         city,
         personalDetails,
         educationDetails,
@@ -1481,7 +1495,7 @@ export const getApplicationByStudents = async (
       applicationId: student.applicationId,
       studentId: student.studentId,
     }).select(
-      '-personalDetails -educationDetails -searchText -overallCutoff -country -state -city -createdBystudent'
+      '-personalDetails -educationDetails -overallCutoff -country -state -city -createdBystudent'
     );
 
     // 🟡 ApplicationId exists but record missing
@@ -1550,10 +1564,10 @@ export const listpendingApplications = async (req: AuthRequest, res: Response) =
     if (req.query.academicYear) filter.academicYear = req.query.academicYear;
     if (req.query.instituteId) filter.instituteId = req.query.instituteId;
     if (req.query.applicationId) {
-      filter.applicationId = { $regex: req.query.applicationId, $options: "i" };
+      filter.applicationId = { $regex: escapeRegex(String(req.query.applicationId)), $options: "i" };
     }
     if (req.query.applicantName) {
-      filter.applicantName = { $regex: req.query.applicantName, $options: "i" };
+      filter.applicantName = { $regex: escapeRegex(String(req.query.applicantName)), $options: "i" };
     }
 
 
@@ -1795,10 +1809,6 @@ export const updateApplication = async (req: AuthRequest, res: Response) => {
         .filter(Boolean)
         .join(" ")
 
-    const searchText = buildSearchTextFromSections(
-      personalDetails,
-      educationDetails
-    );
     // Get form configuration
     const formConfig = await formmanager.findOne({ instituteId });
 
@@ -1835,7 +1845,6 @@ export const updateApplication = async (req: AuthRequest, res: Response) => {
     application.city = city ?? application.city;
     application.educationDetails = educationDetails
     application.applicantName = applicantName || application.applicantName
-    application.searchText = searchText
     application.formStatus = formStatus
     application.overallCutoff =
       overallCutoff ?? application.overallCutoff;
@@ -2039,7 +2048,7 @@ export const listApplications = async (req: AuthRequest, res: Response) => {
     }
 
     if (req.query.applicationId) {
-      filter.applicationId = { $regex: req.query.applicationId, $options: "i" };
+      filter.applicationId = { $regex: escapeRegex(String(req.query.applicationId)), $options: "i" };
     }
 
     // 🎯 cutoff Range Filter
@@ -2058,7 +2067,7 @@ export const listApplications = async (req: AuthRequest, res: Response) => {
     }
 
     if (req.query.applicantName) {
-      filter.applicantName = { $regex: req.query.applicantName, $options: "i" };
+      filter.applicantName = { $regex: escapeRegex(String(req.query.applicantName)), $options: "i" };
     }
     if (req.query.program) {
       if (Array.isArray(req.query.program)) {
@@ -2127,32 +2136,8 @@ export const listApplications = async (req: AuthRequest, res: Response) => {
       filter.createdAt = dateFilter;
     }
 
-    // 🔍 Global dynamic search (searchText)
-    if (req.query.q) {
-      const raw = String(req.query.q).toLowerCase().trim();
-      const tokens = raw.split(/\s+/);
-
-      const grouped: Record<string, string[]> = {};
-
-      tokens.forEach(t => {
-        const [key, value] = t.split(":");
-        if (!key || !value) return;
-
-        if (!grouped[key]) grouped[key] = [];
-        grouped[key].push(value);
-      });
-
-      filter.$and = Object.entries(grouped).map(
-        ([key, values]) => ({
-          $or: values.map(v => ({
-            searchText: {
-              $regex: `${key}:${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-              $options: "i",
-            }
-          }))
-        })
-      );
-    }
+    // 🔍 Field search
+    Object.assign(filter, buildDetailsFilter(req.query.q));
 
 
     const page = Number(req.query.page) || 1
@@ -2172,6 +2157,7 @@ export const listApplications = async (req: AuthRequest, res: Response) => {
       ]
     }
 
+    console.log("APP FILTER", JSON.stringify(filter));
     const applications = await (Application as any).paginate(filter, options)
 
     const yearFilter: any = {}
@@ -2374,11 +2360,11 @@ export const exportApplications = async (req: AuthRequest, res: Response) => {
     }
 
     if (req.query.applicationId) {
-      filter.applicationId = { $regex: req.query.applicationId, $options: "i" };
+      filter.applicationId = { $regex: escapeRegex(String(req.query.applicationId)), $options: "i" };
     }
 
     if (req.query.applicantName) {
-      filter.applicantName = { $regex: req.query.applicantName, $options: "i" };
+      filter.applicantName = { $regex: escapeRegex(String(req.query.applicantName)), $options: "i" };
     }
 
     if (req.query.program) {
@@ -2464,31 +2450,7 @@ export const exportApplications = async (req: AuthRequest, res: Response) => {
       filter.createdAt = dateFilter;
     }
 
-    if (req.query.q) {
-      const raw = String(req.query.q).toLowerCase().trim();
-      const tokens = raw.split(/\s+/);
-
-      const grouped: Record<string, string[]> = {};
-
-      tokens.forEach(t => {
-        const [key, value] = t.split(":");
-        if (!key || !value) return;
-
-        if (!grouped[key]) grouped[key] = [];
-        grouped[key].push(value);
-      });
-
-      filter.$and = Object.entries(grouped).map(
-        ([key, values]) => ({
-          $or: values.map(v => ({
-            searchText: {
-              $regex: `${key}:${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-              $options: "i",
-            }
-          }))
-        })
-      );
-    }
+    Object.assign(filter, buildDetailsFilter(req.query.q));
 
 
     const applications = await Application.find(filter)
@@ -2747,46 +2709,6 @@ export const updateAcademicYearInMatchedApplicationStudentx = async (req: AuthRe
   } catch (error: any) {
     console.error("❌ Update error:", error);
     return res.status(500).json({ success: false, message: error.message });
-  }
-};
-export const updateAcademicYearInMatchedApplicationStudent = async (req: AuthRequest, res: Response) => {
-  try {
-    const applications = await Application.find();
-
-    if (!applications.length) {
-      return res.status(404).json({
-        success: false,
-        message: "No applications found",
-      });
-    }
-
-    let updated = 0;
-
-    for (const app of applications) {
-      const searchText = buildSearchTextFromSections(
-        app.personalDetails || [],
-        app.educationDetails || []
-      );
-
-      const result = await Application.updateOne(
-        { _id: app._id },
-        { $set: { searchText } }
-      );
-
-      if (result.modifiedCount > 0) updated++;
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: "Search text rebuilt successfully",
-      updatedRecords: updated,
-    });
-  } catch (error: any) {
-    console.error("❌ Update error:", error);
-    return res.status(500).json({
-      success: false,
-      message: error.message,
-    });
   }
 };
 export const findUnmatchedStudentId = async (req: AuthRequest, res: Response) => {

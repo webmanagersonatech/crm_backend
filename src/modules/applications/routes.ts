@@ -12,7 +12,6 @@ import {
     getApplicationByStudent,
     getApplicationByStudents,
     sendSMS,
-    updateAcademicYearInMatchedApplicationStudent,
     exportApplications,
     findUnmatchedStudentId,
     // updateProgramIdsForOldApplications,

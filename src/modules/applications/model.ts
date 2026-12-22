@@ -30,7 +30,6 @@ export interface IApplication extends Document {
   status: "Pending" | "Approved" | "Rejected";
   formStatus?: "Incomplete" | "Complete";
   interactions?: string;
-  searchText?: string;
   submittedAt: Date;
   createdAt?: Date;
   updatedAt?: Date;
@@ -91,12 +90,6 @@ const ApplicationSchema = new Schema<IApplication>(
 
     overallCutoff: {
       type: Number,
-      index: true,
-    },
-
-    searchText: {
-      type: String,
-      default: "",
       index: true,
     },
 
