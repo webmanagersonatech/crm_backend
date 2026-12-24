@@ -49,6 +49,9 @@ const sendLeadConfirmationEmail = async (
   await emailApi.sendTransacEmail(emailData);
 };
 
+const FB_PAGE_ACCESS_TOKEN = "EAANg7nXAZBoMBTb9pemgZC0mnGYKpJFSiUI8JPjkKuVKUnELeSzzgeQVxfZAZCsejciqXVzcZB30gVcmZAJ2G9kC6j4SFLNetsj0i1DJ964ss67mrrm55ZCd00ptGBbZBdSmFeygZCZCJIUpxx7WZCuwMw7xIqZCpeFgODFgstsZC3OMR5MXZBs9SNzTHicaaf0l00iqIJvBBJNH2mj2iZB1kFcgGCP2iuI8UsSnwdgd6PJa0m7EEMZD";
+const FB_INSTITUTE_ID = "INS-0VVEACMY";
+
 const generateLeadId = async (instituteId: string) => {
   const random = Math.random().toString(16).substring(2, 8).toUpperCase();
   return `${instituteId}-LE-${random}`;
@@ -902,46 +905,61 @@ export const verifyFacebookWebhook = (
 
 
 
-export const receiveFacebookWebhook = async (
-  req: Request,
-  res: Response
-) => {
+
+
+export const receiveFacebookWebhook = async (req: Request, res: Response) => {
   try {
-    console.log("Facebook Webhook:", JSON.stringify(req.body, null, 2));
+    const changes = (req.body.entry || []).flatMap((e: any) => e.changes || []);
 
-    const changes = req.body.entry?.[0]?.changes?.[0];
+    for (const change of changes) {
+      if (change.field !== "leadgen") continue;
 
-    if (changes?.field !== "leadgen") {
-      return res.sendStatus(200);
+      const fbLeadId = change.value.leadgen_id;
+      const tag = `Facebook lead ${fbLeadId}`;
+
+      if (await Lead.exists({ "followups.description": tag })) continue;
+
+      const { data } = await axios.get(
+        `https://graph.facebook.com/v25.0/${fbLeadId}`,
+        { params: { access_token: FB_PAGE_ACCESS_TOKEN } }
+      );
+
+      const field = (name: string) =>
+        data.field_data?.find((f: any) => f.name === name)?.values?.[0] || "";
+
+      const rawPhone = field("phone_number");
+      const phoneNumber = rawPhone.replace(/\D/g, "").slice(-10) || rawPhone;
+      const duplicate = await Lead.exists({ instituteId: FB_INSTITUTE_ID, phoneNumber });
+      const now = new Date();
+
+      await Lead.create({
+        instituteId: FB_INSTITUTE_ID,
+        candidateName: field("full_name"),
+        phoneNumber,
+        email: field("email"),
+        city: field("city"),
+        leadSource: "online",
+        medium: "Facebook",
+        status: "New",
+        communication: "Online",
+        followUpDate: now,
+        description: tag,
+        followups: [
+          { status: "New", calltaken: "Facebook", communication: "Online", followUpDate: now, description: tag },
+        ],
+        isduplicate: !!duplicate,
+        duplicateReason: duplicate
+          ? "A lead with this phone number already exists in our Software."
+          : null,
+      } as any);
+
+      console.log("Facebook lead saved:", fbLeadId);
     }
-
-    const leadId = changes.value.leadgen_id;
-
-    console.log("Lead ID:", leadId);
-
-    const response = await axios.get(
-      `https://graph.facebook.com/v25.0/${leadId}`,
-      {
-        params: {
-          access_token: process.env.FB_PAGE_ACCESS_TOKEN,
-        },
-      }
-    );
-
-    console.log("Lead Details:", response.data);
-
-    // TODO:
-    // response.data.field_data-வை parse பண்ணி
-    // உங்கள் Lead model/database-ல் save பண்ணுங்கள்.
 
     return res.sendStatus(200);
   } catch (error: any) {
-    console.error(
-      "Facebook Lead Error:",
-      error.response?.data || error.message
-    );
-
-    return res.sendStatus(200);
+    console.error("Facebook Lead Error:", error.response?.data || error.message);
+    return res.sendStatus(500);
   }
 };
 
