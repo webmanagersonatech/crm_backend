@@ -78,3 +78,33 @@ export const studentSchema = Joi.object({
     .valid("active", "inactive")
     .default("active"),
 });
+
+// Admin edit of a signed-up student's registration details
+export const registrationUpdateSchema = Joi.object({
+  firstname: Joi.string().trim().min(2).max(50).required().messages({
+    "string.empty": "First name is required",
+    "string.min": "First name must be at least 2 characters",
+  }),
+  // single-letter initials are allowed here
+  lastname: Joi.string().trim().max(50).allow("").default(""),
+  email: Joi.string()
+    .trim()
+    .lowercase()
+    .email({ tlds: { allow: false } })
+    .required()
+    .messages({
+      "string.empty": "Email is required",
+      "string.email": "Invalid email format",
+    }),
+  mobileNo: Joi.string()
+    .trim()
+    .pattern(/^[0-9]{10}$/)
+    .required()
+    .messages({
+      "string.empty": "Mobile number is required",
+      "string.pattern.base": "Mobile number must be 10 digits",
+    }),
+  country: Joi.string().trim().allow("").default(""),
+  state: Joi.string().trim().allow("").default(""),
+  city: Joi.string().trim().allow("").default(""),
+});

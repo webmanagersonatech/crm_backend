@@ -23,6 +23,7 @@ import {
     reshareCredentials,
     getNewAndAdmittedStudents,
     adminChangeStudentPassword,
+    updateStudentRegistration,
     getAdvancePaymentRelatedData,
     getStudentWithToken,
     getAdvanceReceiptData,
@@ -48,6 +49,7 @@ router.put(
     protect,
     adminChangeStudentPassword
 );
+router.put("/admin/registration/:id", protect, updateStudentRegistration);
 router.post("/bulk-program-change", protect, bulkChangeStudentProgram);
 router.post("/bulk-year-promote", protect, bulkPromoteStudentYear);
 router.get("/payment-data", studentProtect, getpaymentrelateddata);

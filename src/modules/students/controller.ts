@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import Student from "./model";
-import { studentSchema } from "./student.sanitize";
+import { studentSchema, registrationUpdateSchema } from "./student.sanitize";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import Joi from 'joi';
@@ -764,7 +764,35 @@ export const studentLogout = async (req: Request, res: Response) => {
   }
 };
 
-export const reshareCredentials = async (req: Request, res: Response) => {
+/*
+ * Who may reset a student's password:
+ * superadmin, or an admin of the same institute (and department) who has
+ * view permission on "Students" or "Students Pass Change".
+ * Returns a filter for the student lookup, or null when not allowed.
+ */
+const passwordAccessFilter = async (user: any, studentId: string) => {
+  if (user?.role === "superadmin") return { _id: studentId };
+  if (user?.role !== "admin" || !user.instituteId) return null;
+
+  const permissionDoc = await Permission.findOne({
+    instituteId: user.instituteId,
+    userId: user.id,
+  });
+
+  const allowed = permissionDoc?.permissions.some(
+    (p: any) =>
+      ["Students", "Students Pass Change"].includes(p.moduleName) && p.view
+  );
+  if (!allowed) return null;
+
+  const filter: any = { _id: studentId, instituteId: user.instituteId };
+  if (user.departments && user.departments.length > 0) {
+    filter.programId = { $in: [...user.departments, null, ""] };
+  }
+  return filter;
+};
+
+export const reshareCredentials = async (req: AuthRequest, res: Response) => {
   try {
     const { studentId } = req.params;
 
@@ -775,7 +803,15 @@ export const reshareCredentials = async (req: Request, res: Response) => {
       });
     }
 
-    const student = await Student.findById(studentId);
+    const filter = await passwordAccessFilter(req.user, studentId);
+    if (!filter) {
+      return res.status(403).json({
+        success: false,
+        message: "You have no permission to reshare student credentials."
+      });
+    }
+
+    const student = await Student.findOne(filter);
     if (!student) {
       return res.status(404).json({
         success: false,
@@ -794,8 +830,6 @@ export const reshareCredentials = async (req: Request, res: Response) => {
     }
 
     const plainPassword = generatePassword();
-
-    console.log(plainPassword, "KeyRound ")
 
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(plainPassword, salt);
@@ -988,7 +1022,8 @@ export const getNewAndAdmittedStudents = async (req: AuthRequest, res: Response)
     const limit = parseInt(req.query.limit as string) || 10;
     const search = (req.query.search as string) || "";
 
-    const query: any = {};
+    // Only students who signed up but have no application yet
+    const query: any = { applicationId: { $in: [null, ""] } };
 
     // ---- Role-based access ----
     if (user.role !== "superadmin") {
@@ -1015,7 +1050,8 @@ export const getNewAndAdmittedStudents = async (req: AuthRequest, res: Response)
     } else if (user.role === "admin") {
       query.instituteId = user.instituteId;
       if (user.departments && user.departments.length > 0) {
-        query.programId = { $in: user.departments };
+        // students without an application usually have no program yet
+        query.programId = { $in: [...user.departments, null, ""] };
       }
     } else {
       return res.status(403).json({
@@ -1039,7 +1075,7 @@ export const getNewAndAdmittedStudents = async (req: AuthRequest, res: Response)
     const students = await (Student as any).paginate(query, {
       page,
       limit,
-      select: "firstname lastname email mobileNo username",
+      select: "firstname lastname email mobileNo username country state city instituteId",
       sort: { createdAt: -1 },
     });
 
@@ -1062,6 +1098,121 @@ export const getNewAndAdmittedStudents = async (req: AuthRequest, res: Response)
    - admin must have "Students" permission (unless superadmin)
    - cannot change password of a student in another institute
 ============================================================ */
+/* Edit registration details of a student who has no application yet */
+export const updateStudentRegistration = async (
+  req: AuthRequest,
+  res: Response
+) => {
+  try {
+    const user = req.user;
+    const { id } = req.params;
+
+    if (user.role !== "superadmin" && user.role !== "admin") {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to edit students",
+      });
+    }
+
+    if (user.role !== "superadmin") {
+      const permissionDoc = await Permission.findOne({
+        instituteId: user.instituteId,
+        userId: user.id,
+      });
+
+      const permission = permissionDoc?.permissions.find(
+        (p: any) => p.moduleName === "Students Pass Change"
+      );
+
+      if (!permission?.edit) {
+        return res.status(403).json({
+          success: false,
+          message: "You have no permission to edit student details",
+        });
+      }
+    }
+
+    const { error, value } = registrationUpdateSchema.validate(req.body);
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: error.details[0].message,
+      });
+    }
+
+    // Admins can only edit students of their own institute / departments
+    const filter: any = { _id: id, applicationId: { $in: [null, ""] } };
+    if (user.role === "admin") {
+      filter.instituteId = user.instituteId;
+      if (user.departments && user.departments.length > 0) {
+        filter.programId = { $in: [...user.departments, null, ""] };
+      }
+    }
+
+    const student = await Student.findOne(filter).select(
+      "instituteId email mobileNo"
+    );
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: "Student not found or already has an application",
+      });
+    }
+
+    const others = {
+      instituteId: student.instituteId,
+      _id: { $ne: student._id },
+    };
+
+    if (value.email !== String(student.email ?? "").toLowerCase()) {
+      const escaped = value.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const emailTaken = await Student.exists({
+        ...others,
+        email: { $regex: `^${escaped}$`, $options: "i" },
+      });
+      if (emailTaken) {
+        return res.status(400).json({
+          success: false,
+          message: "Student with this email already exists in this institute",
+        });
+      }
+    }
+
+    if (value.mobileNo !== student.mobileNo) {
+      const mobileTaken = await Student.exists({
+        ...others,
+        mobileNo: value.mobileNo,
+      });
+      if (mobileTaken) {
+        return res.status(400).json({
+          success: false,
+          message: "Mobile number already exists in this institute",
+        });
+      }
+    }
+
+    await Student.updateOne({ _id: student._id }, { $set: value });
+
+    return res.status(200).json({
+      success: true,
+      message: "Student details updated successfully.",
+    });
+  } catch (err: any) {
+    if (err?.code === 11000) {
+      return res.status(400).json({
+        success: false,
+        message: "Another student already uses these details",
+      });
+    }
+    console.error("updateStudentRegistration error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Internal server error",
+    });
+  }
+};
+
 export const adminChangeStudentPassword = async (
   req: AuthRequest,
   res: Response
@@ -1126,26 +1277,16 @@ export const adminChangeStudentPassword = async (
     }
 
     // ---------- 2) Permission check ----------
-    if (admin.role !== "superadmin") {
-      const permissionDoc = await Permission.findOne({
-        instituteId: admin.instituteId,
-        userId: admin.id,
+    const filter = await passwordAccessFilter(admin, id);
+    if (!filter) {
+      return res.status(403).json({
+        success: false,
+        message: "You have no permission to change student password.",
       });
-
-      const studentsPermission = permissionDoc?.permissions.find(
-        (p: any) => p.moduleName === "Students"
-      );
-
-      if (!studentsPermission?.view) {
-        return res.status(403).json({
-          success: false,
-          message: "You have no permission to change student password.",
-        });
-      }
     }
 
     // ---------- 3) Find student ----------
-    const student = await Student.findById(id).select(
+    const student = await Student.findOne(filter).select(
       "_id instituteId programId firstname lastname username"
     );
 
@@ -1155,8 +1296,6 @@ export const adminChangeStudentPassword = async (
         message: "Student not found",
       });
     }
-
-
 
     // ---------- 5) Hash & update ----------
     const salt = await bcrypt.genSalt(10);
